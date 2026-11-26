@@ -20,6 +20,18 @@ def read_samples(path):
         .to_dict(as_series = False)
     )
     
+# from taxonomake.modules.scripts.simulate_art
+def read_genomes_list(path):
+    dir = os.path.dirname(path)
+    return (
+        pl.read_csv(path, separator = '\t', has_header = False,
+                    new_columns = ["path", "otu"])
+        .with_columns(
+            pl.col("path").map_elements(lambda path: _make_absolute(dir, path))
+        )
+    )
+
+    
 PROFILE=(
     sys.argv[sys.argv.index('--profile') + 1]
     if '--profile' in sys.argv
@@ -140,6 +152,8 @@ metax_gut_reads = metax_gut_samples_data["reads1"] + metax_gut_samples_data["rea
 metax_gut_truths = metax_gut_samples_data["truths"]
 metax_gut_coverage_definitions = metax_gut_samples_data["coverages"]
 metax_gut_genomes_list = _make_absolute("18_metax_gut", metax_gut_conf["genomes_list"]["accession"])
+metax_gut_virus_genomes_list = _make_absolute("18_metax_gut", metax_gut_conf["genomes_list"]["virus_accession"])
+metax_gut_genomes = read_genomes_list(metax_gut_genomes_list).to_dict(as_series = False)["path"] + read_genomes_list(metax_gut_virus_genomes_list).to_dict(as_series = False)["path"]
 metax_gut_gtdbtk_data = _make_absolute("18_metax_gut", metax_gut_conf["classify"]["data"])
 
 
@@ -174,6 +188,8 @@ all_benchmarks_datasets = [
     metax_gut_truths,
     metax_gut_coverage_definitions,
     metax_gut_genomes_list,
+    metax_gut_virus_genomes_list,
+    metax_gut_genomes,
     metax_gut_gtdbtk_data
 ]
 
@@ -1088,52 +1104,26 @@ rule split_metax_gut_reads:
         "mkdir -p 18_metax_gut/split_reads && "
         "zcat {input[0]} |./bin/deinterleave_fastq.sh {output.r1} {output.r2} compress &> {log}"
 
-rule metax_genome_coverages:
-    input:
-        tsv = "18_metax_gut/genome_relative_abundance.tsv"
-    output:
-        directory("18_metax_gut/coverages")
-    log:
-        "18_metax_gut/metax_genome_coverages.log"
-    shell:
-        "mkdir -p {output} && "
-        "pixi run -e taxonkit "
-        "python3 bin/table_to_coverages.py "
-        "--profile {input.tsv} "
-        "--outdir {output} &> {log}"
-
-rule metax_coverages_to_genomes_list:
-    input:
-        [f"18_metax_gut/coverages/sample_{sample_number}.tsv" for sample_number in range(10)]
-    output:
-        prok = "18_metax_gut/genomes_to_ids.tsv",
-        vir = "18_metax_gut/virus_to_ids.tsv"
-    localrule: True
-    shell:
-        "cut -f1 {input} | "
-        "grep '^GC[FA]' | "
-        "sort -u | "
-        "sed 's/\(.*\)/genomes\/\\1.fasta\t\\1/' > {output.prok} && "
-        "cut -f1 {input} | "
-        "grep -v '^GC[FA]' | "
-        "sort -u | "
-        "sed 's/\(.*\)/genomes\/\\1.fasta\t\\1/' > {output.vir}"
-
 rule taxonomake_metax_gut_download:
     input:
         coverages = metax_gut_coverage_definitions,
         reads = metax_gut_reads,
-        genomes_list = metax_gut_genomes_list
+        genomes_list = metax_gut_genomes_list,
+        virus_genomes_list = metax_gut_virus_genomes_list
     output:
-        gtdbtk_data = metax_gut_gtdbtk_data
+        gtdbtk_data = metax_gut_gtdbtk_data,
+        genomes = metax_gut_genomes,
+        done = touch("18_metax_gut/taxonomake-download.done")
     log:
         "18_metax_gut/taxonomake-download.log"
     localrule: True
+    threads: 1
     shell:
         f"SNAKEMAKE_PROFILE={PROFILE} "
         "pixi run -e taxonomake "
         "taxonomake 18_metax_gut/community.yaml "
         "--download "
+        "--snakemake-args '-c {threads}' "
         "--directory 18_metax_gut/taxonomake &> {log}"
 
 rule taxonomake_metax_gut:
@@ -1141,6 +1131,8 @@ rule taxonomake_metax_gut:
         coverages = metax_gut_coverage_definitions,
         reads = metax_gut_reads,
         genomes_list = metax_gut_genomes_list,
+        virus_genomes_list = metax_gut_virus_genomes_list,
+        genomes = metax_gut_genomes,
         gtdbtk_data = metax_gut_gtdbtk_data
     output:
         truth = metax_gut_truths

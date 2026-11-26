@@ -2,6 +2,7 @@ samples: "samples.tsv"
 
 genomes_list:
   accession: "genomes_to_ids.tsv"
+  virus_accession: "virus_genomes_to_ids.tsv"
 
 taxonomy: "taxonomy.tsv"
 

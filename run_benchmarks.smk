@@ -314,15 +314,18 @@ rule bench19:
     input:
         expand("19_clinical_stool/output_{tool}/{tool}/{sample}.profile",
                tool = ["singlem-regime3", "sylph", "metax_cami3"],
-               sample = ['SRR17233267'])
-               #sample = clinical_stool_samples)
+               sample = clinical_stool_samples)
 
 
 rule bench19_test:
     input:
         expand("19_clinical_stool/output_{tool}/{tool}/{sample}.profile",
-               tool = ["singlem-regime3", "sylph", "metax_cami3"][2:],
-               sample = ['SRR17298983'])
+               tool = ["singlem-regime3", "sylph", "metax_cami3"],
+               sample = [#'SRR17298983']
+                         'SRR17218225']
+               )
+
+               
 
 # ## bench20 metax gut ncbi
 rule bench20:
@@ -409,6 +412,7 @@ rule singlem_run_condense:
         "--output-after-em-otu-table {output.after_em} " \
         "-p {output.profile} --metapackage {input.db} &> {log}"
 
+READS_PATH = {}
 READS_SEP = {
     '18_metax_gut': '_',
     '20_metax_gut_ncbi': '_'

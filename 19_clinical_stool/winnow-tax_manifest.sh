@@ -1,0 +1,1 @@
+cut -f1 PRJNA786578_annotate.tsv | tail -n+2 | sed 's/\(.*\)/\1\t\/reads\/\1_1.fastq.gz\t\/reads\/\1_2.fastq.gz/' > local_reads/winnow-tax_manifest.tsv

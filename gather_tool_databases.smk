@@ -80,10 +80,17 @@ weebill_binary = 'weebill/target/release/weebill'
 # responses, so the download cannot complete. See the commented-out map2b rules
 # below.s
 ## metabuli download is not scripted because it is via sharepoint, which gives an indirect link.
-tools = ['singlem', 'metaphlan', 'motus', 'kraken', 'sourmash', 'kaiju', 'metaphlan42', 'metax']
+tools = ['singlem', 'metaphlan', 'motus', 'kraken', 'sourmash', 'kaiju', 'metaphlan42', 'metax',
+         'winnow-tax', 'singlem_r226']
 
 sylph_db_r232 = join(output_directory, 'weebill_r232.100.syldb')
 weebill_db_r232 = join(output_directory, 'weebill_r232.100.syl2db')
+
+sylph_db_r226 = join(output_directory, 'weebill_r226.100.syldb')
+weebill_db_r226 = join(output_directory, 'weebill_r226.100.syl2db')
+
+singlem_metapackage_r226 = join(output_directory, 'S5.4.0.GTDB_r226.metapackage_20250331.smpkg')
+singlem_metapackage_r226_tgz = singlem_metapackage_r226 + '.zb.tar.gz'
 
 all_tools_input = [join(output_directory, f'{tool}.done') for tool in tools]
 
@@ -167,6 +174,7 @@ clinical_stool_reads = [
     for sample in clinical_stool_samples
     for dir in [1, 2]
 ]
+clinical_stool_manifest = "19_clinical_stool/local_reads/winnow-tax_manifest.tsv"
 
 all_benchmarks_datasets = [
     join(output_directory, 'shadow-genomes.done'),
@@ -412,21 +420,46 @@ rule singlem_download:
         "wget 'https://zenodo.org/records/11107165/files/S4.1.0.GTDB_r207.metapackage_20240502.smpkg.zb.tar.gz?download=1' "
         "-O {output.singlem_metapackage_tgz} &> {log}"
 
+rule singlem_r226_download:
+    output:
+        done=touch(join(output_directory, 'singlem_r226-download.done')),
+        singlem_metapackage_tgz=singlem_metapackage_r226_tgz
+    log:
+        join(output_directory, 'singlem_r226-download.log')
+    localrule:
+        True
+    shell:
+        'eval "$(pixi shell-hook -e singlem)" && '
+        "wget 'https://zenodo.org/records/15232972/files/S5.4.0.GTDB_r226.metapackage_20250331.smpkg.zb.tar.gz?download=1' "
+        "-O {output.singlem_metapackage_tgz} &> {log}"
+
 rule singlem_extract:
     input:
-        done=join(output_directory, 'singlem-download.done'),
+        done=join(output_directory, 'singlem<version>-download.done'),
         singlem_metapackage_tgz=singlem_metapackage_tgz,
     output:
-        done=touch(join(output_directory, 'singlem.done')),
+        done=touch(join(output_directory, 'singlem<version>.done')),
         singlem_metapackage=directory(singlem_metapackage)
+    pathvars:
+        version = ""
     log:
-        abspath(join(output_directory, 'singlem-extract.log'))
+        abspath(join(output_directory, 'singlem<version>-extract.log'))
     params:
         singlem_metapackage_basename = os.path.basename(singlem_metapackage)
     shell:
         "bash -c 'cd {output_directory} && "
         "tar -xzf {params.singlem_metapackage_basename}.zb.tar.gz && "
         "mv -v {params.singlem_metapackage_basename}.zb/payload_directory ../{output.singlem_metapackage}' &> {log}"
+
+use rule singlem_extract as singlem_r226_extract with:
+    pathvars:
+        version = "_r226"
+    input:
+        done=join(output_directory, 'singlem<version>-download.done'),
+        singlem_metapackage_tgz=singlem_metapackage_r226_tgz,
+    output:
+        done=touch(join(output_directory, 'singlem<version>.done')),
+        singlem_metapackage=directory(singlem_metapackage_r226)
 
 rule weebill_db_convert:
     input:
@@ -442,19 +475,21 @@ rule weebill_db_convert:
         f"{weebill_binary} "
         "db-convert {input.weebill_syl} -o {output.weebill_syl2db} &> {log}"
 
-rule weebill_db_r232_convert:
+use rule weebill_db_convert as weebill_db_r226_convert with:
+    input:
+        weebill_syl = sylph_db_r226
+    output:
+        weebill_syl2db = weebill_db_r226
+    log:
+        join(output_directory, "singlem-regime3_r226.weebill.log")
+
+use rule weebill_db_convert as weebill_db_r232_convert with:
     input:
         weebill_syl=sylph_db_r232
     output:
         weebill_syl2db=weebill_db_r232
-    resources:
-        mem_mb=64000,
-        runtime=120
     log:
-        join(output_directory, "singlem-regime3.weebill.log")
-    shell:
-        f"{weebill_binary} "
-        "db-convert {input.weebill_syl} -o {output.weebill_syl2db} &> {log}"
+        join(output_directory, "singlem-regime3_r232.weebill.log")
 
 rule metax_cami3_download:
     input:
@@ -1266,7 +1301,16 @@ rule metax_profiles_to_coverages:
 # 19 clinical stool
 rule download_clinical_stool_reads:
     input:
-        clinical_stool_reads
+        clinical_stool_reads,
+        clinical_stool_manifest
+
+rule write_clinical_stool_manifest:
+    output:
+        clinical_stool_manifest
+    run:
+        with open(output[0], 'w') as f:
+            for samp in clinical_stool_samples:
+                f.write(f'{samp}\t/reads/{samp}_1.fastq.gz\t/reads/{samp}_2.fastq.gz\n')
 
 # rule annotate_clinical_stool_samples:
 # output:
@@ -1323,6 +1367,8 @@ rule winnow_tax_db_download:
          join(output_directory, 'ktaxonomy.tsv'),
          join(output_directory, 'acc2taxid.tsv'),
          join(output_directory, 'clean_kraken2_gtdb_r226.done')]
+    output:
+        join(output_directory, 'winnow-tax.done')
 
 rule download_gtdb_taxdump_r226:
     output:
@@ -1498,7 +1544,8 @@ rule clean_kraken2_gtdb_r226:
     log:
         join(output_directory, 'clean_kraken2_gtdb_r226.log')
     shell:
-        'pixi run -e kraken kraken2-build --db {input.db} --clean &> {log}'
+        f'pixi run -e kraken kraken2-build --db {output_directory}/kraken_gtdb_r226_db '
+        '--clean &> {log}'
 
 rule build_ktaxonomy:
     input:

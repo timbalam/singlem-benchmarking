@@ -18,7 +18,15 @@ regime3_weebill_scripts = join(
 
 singlem_regime3_metapackage_local = singlem_metapackage
 regime3_weebill_mem_mb = 16000
-singlem_ncbi_metapackage_local = join(dirname(workflow.snakefile), "tool_reference_data", "ncbi_names.GTDB_r232.metapackage_20261106.smpkg.zb.tar.gz")
+singlem_ncbi_metapackage_local = join(dirname(workflow.snakefile), "tool_reference_data", "ncbi_names.GTDB_r232.metapackage_20261106.smpkg")
+singlem_regime3_metapackage_r226_local = join(dirname(workflow.snakefile), "tool_reference_data", "S5.4.0.GTDB_r226.metapackage_20250331.smpkg")
+
+
+sylph_db_r232 = join(dirname(workflow.snakefile), 'weebill_r232.100.syldb')
+sylph_package_r226 = join(dirname(workflow.snakefile), "tool_reference_data/weebill_r226.100.syldb")
+weebill_db_r226 = join(dirname(workflow.snakefile), "tool_reference_data/weebill_r226.100.syl2db")
+
+
 cami_strain_samples = [f"strain{sample_number}" for sample_number in range(100)]
 
 def parse_clinical_stool_samples(report_file):
@@ -30,6 +38,12 @@ metax_cami3_package = join(dirname(workflow.snakefile), "tool_reference_data/met
 metax_cami3_taxdmp = join(dirname(workflow.snakefile), "tool_reference_data/metax_cami3_taxdmp")
 
 metax_gut_samples = [f"sample_{sample_number}" for sample_number in range(10)]
+
+winnow_tax_image = join(dirname(workflow.snakefile), "tool_reference_data/winnow-tax.sif")
+winnow_tax_ktaxonomy = join(dirname(workflow.snakefile), "tool_reference_data/ktaxonomy.tsv")
+winnow_tax_acc2taxid = join(dirname(workflow.snakefile), "tool_reference_data/acc2taxid.tsv")
+gtdb_reps_r226_tar = join(dirname(workflow.snakefile), "tool_reference_data/gtdb_genomes_reps_r226.tar.gz")
+winnow_tax_kraken_db = join(dirname(workflow.snakefile), "tool_reference_data/kraken_gtdb_r226_db")
 
 #####################################################################
 
@@ -316,13 +330,15 @@ rule bench19:
                tool = ["singlem-regime3", "sylph", "metax_cami3"],
                sample = clinical_stool_samples)
 
+rule bench19_winnow_tax_test:
+    input: "19_clinical_stool/output_winnow-tax/winnow-tax/summary_test"
 
 rule bench19_test:
     input:
         expand("19_clinical_stool/output_{tool}/{tool}/{sample}.profile",
-               tool = ["singlem-regime3", "sylph", "metax_cami3"],
+               tool = ["singlem-regime3", "sylph", "metax_cami3", "winnow-tax"][:1],
                sample = [#'SRR17298983']
-                         'SRR17218225']
+                         'SRR17230299']
                )
 
                
@@ -417,17 +433,22 @@ READS_SEP = {
     '18_metax_gut': '_',
     '20_metax_gut_ncbi': '_'
 }
-def singlem_regime3_input(wildcards):
+def local_reads(wildcards):
     reads_path = READS_PATH.get(wildcards.bench_dir, 'local_reads')
     reads_sep = READS_SEP.get(wildcards.bench_dir, '.')
     reads_pref = f"{wildcards.bench_dir}/{reads_path}/{wildcards.sample}{reads_sep}"
     return {
         'r1': f"{reads_pref}1.fq.gz",
-        'r2': f"{reads_pref}2.fq.gz",
-        'db': singlem_regime3_metapackage_local
+        'r2': f"{reads_pref}2.fq.gz"
     }
+
+def extend_local_reads(**args):
+    def f(wildcards):
+        inp = local_reads(wildcards)
+        return inp | args
+
 rule singlem_regime3_pipe_to_archive:
-    input: unpack(singlem_regime3_input)
+    input: unpack(extend_local_reads(db = singlem_regime3_metapackage_local))
     output:
         archive="{bench_dir}/output_<tool>/<tool>/{sample}.archive.json",
         done=touch("{bench_dir}/output_<tool>/<tool>/{sample}.archive.done")
@@ -443,21 +464,18 @@ rule singlem_regime3_pipe_to_archive:
         "singlem pipe --threads {threads} -1 {input.r1} -2 {input.r2} "
         "--no-weebill --archive-otu-table {output.archive} --metapackage {input.db} &> {log}"
 
-def singlem_ncbi_input(wildcards):
-    inp = singlem_regime3_input(wildcards)
-    inp["db"] = singlem_ncbi_metapackage_local
-    return inp
-
 use rule singlem_regime3_pipe_to_archive as singlem_ncbi_pipe_to_archive with:
-    input: unpack(singlem_ncbi_input)
+    input: unpack(extend_local_reads(db = singlem_ncbi_metapackage_local))
     pathvars:
         tool = 'singlem_ncbi'
 
+use rule singlem_regime3_pipe_to_archive as singlem_regime3_r226_pipe_to_archive with:
+    input: unpack(extend_local_reads(db = singlem_regime3_metapackage_r226_local))
+    pathvars:
+        tool = 'singlem-regime3_r226'
+
 rule singlem_regime3_weebill_profile:
-    input:
-        r1="{bench_dir}/local_reads/{sample}.1.fq.gz",
-        r2="{bench_dir}/local_reads/{sample}.2.fq.gz",
-        database=weebill_db
+    input: unpack(extend_local_reads(database = weebill_db))
     output:
         profile="{bench_dir}/output_<tool>/<tool>/{sample}.weebill.tsv",
         done=touch("{bench_dir}/output_<tool>/<tool>/{sample}.weebill.done"),
@@ -477,17 +495,18 @@ rule singlem_regime3_weebill_profile:
         "awk 'END {{ exit NR < 2 }}' {output.profile}"
 
 use rule singlem_regime3_weebill_profile as singlem_ncbi_weebill_profile with:
-    input:
-        r1 = "{bench_dir}/local_reads/{sample}.1.fq.gz",
-        r2 = "{bench_dir}/local_reads/{sample}.2.fq.gz",
-        database = weebill_db
     pathvars:
         tool = 'singlem_ncbi'
+
+use rule singlem_regime3_weebill_profile as singlem_regime3_r226_weebill_profile with:
+    input: unpack(extend_local_reads(db = weebill_db_r226))
+    pathvars:
+        tool = 'singlem-regime3_r226'
 
 rule singlem_regime3_annotate_weebill:
     input:
         profile="{bench_dir}/output_<tool>/<tool>/{sample}.weebill.tsv",
-        db=singlem_regime3_metapackage_local,
+        db = singlem_regime3_metapackage_local
     output:
         annotated="{bench_dir}/output_<tool>/<tool>/{sample}.weebill.annotated.tsv",
     pathvars:
@@ -507,6 +526,13 @@ use rule singlem_regime3_annotate_weebill as singlem_ncbi_annotate_weebill with:
         db = singlem_ncbi_metapackage_local
     pathvars:
         tool = 'singlem_ncbi'
+
+use rule singlem_regime3_annotate_weebill as singlem_regime3_r226_annotate_weebill with:
+    input:
+        profile="{bench_dir}/output_<tool>/<tool>/{sample}.weebill.tsv",
+        db = singlem_regime3_metapackage_r226_local
+    pathvars:
+        tool = 'singlem-regime3_r226'
 
 rule singlem_regime3_condense_joint:
     input:
@@ -532,9 +558,9 @@ rule singlem_regime3_condense_joint:
 
 use rule singlem_regime3_condense_joint as singlem_ncbi_condense_joint with:
     input:
-        archive="{bench_dir}/output_<tool>/<tool>/{sample}.archive.json",
-        weebill_profile="{bench_dir}/output_<tool>/<tool>/{sample}.weebill.annotated.tsv",
-        db=singlem_ncbi_metapackage_local
+        archive = "{bench_dir}/output_<tool>/<tool>/{sample}.archive.json",
+        weebill_profile = "{bench_dir}/output_<tool>/<tool>/{sample}.weebill.annotated.tsv",
+        db = singlem_ncbi_metapackage_local
     pathvars:
         tool = 'singlem_ncbi'
 
@@ -685,17 +711,17 @@ def sylph_sketch_dir(wildcards, input, output):
     return dirname(output.sp)
 
 rule sylph_sketch:
-    input:
-        r1 = "{bench_dir}/local_reads/{sample}.1.fq.gz",
-        r2 = "{bench_dir}/local_reads/{sample}.2.fq.gz"
+    input: unpack(local_reads)
     output:
-        sp="{bench_dir}/output_sylph/sylph/{sample}.paired.sylsp",
-        done=touch("{bench_dir}/output_sylph/sylph/{sample}.paired.sylsp.done")
+        sp="{bench_dir}/output_<tool>/<tool>/{sample}.paired.sylsp",
+        done=touch("{bench_dir}/output_<tool>/<tool>/{sample}.paired.sylsp.done")
     threads: 8
+    pathvars:
+        tool = 'sylph'
     resources:
         mem_mb=32000
     log:
-        "{bench_dir}/output_sylph/logs/sylph/{sample}.sketch.log"
+        "{bench_dir}/output_<tool>/logs/<tool>/{sample}.sketch.log"
     params:
         dir=sylph_sketch_dir
     shell:
@@ -706,32 +732,43 @@ rule sylph_sketch:
 
 rule sylph_profile:
     input:
-        sp = "{bench_dir}/output_sylph/sylph/{sample}.paired.sylsp",
+        sp = "{bench_dir}/output_<tool>/<tool>/{sample}.paired.sylsp",
         db = sylph_package
     output:
-        report="{bench_dir}/output_sylph/sylph/{sample}.tsv",
-        done=touch("{bench_dir}/output_sylph/sylph/{sample}.done")
+        report="{bench_dir}/output_<tool>/<tool>/{sample}.tsv",
+        done=touch("{bench_dir}/output_<tool>/<tool>/{sample}.done")
+    pathvars:
+        tool = "sylph"
     threads: 8
     resources:
         mem_mb=32000
     log:
-        "{bench_dir}/output_sylph/logs/sylph/{sample}.profile.log"
+        "{bench_dir}/output_<tool>/logs/<tool>/{sample}.profile.log"
     shell:
         "pixi run -e sylph " \
         "sylph profile {input.db} {input.sp} -t {threads} " \
         "-u --read-seq-id 99.5 " \
         "-o {output.report} 2> {log}"
 
+use rule sylph_profile as sylph_r226_profile with:
+    input:
+        sp = "{bench_dir}/output_<tool>/<tool>/{sample}.paired.sylsp",
+        db = sylph_r226_package
+    pathvars:
+        tool = "sylph_r226"
+
 rule sylph_report_to_condensed:
     input:
-        report = "{bench_dir}/output_sylph/sylph/{sample}.tsv{eff}",
+        report = "{bench_dir}/output_<tool>/<tool>/{sample}.tsv{eff}",
         gtdb_bac_tax = "bac120_taxonomy_r207.tsv",
         gtdb_ar_tax = "ar53_taxonomy_r207.tsv",
+    output:
+        profile = "{bench_dir}/output_<tool>/<tool>/{sample}.profile{eff}",
+        done=touch("{bench_dir}/output_<tool>/<tool>/{sample}.profile{eff}.done")
+    pathvars:
+        tool = 'sylph'
     wildcard_constraints:
         eff="(\.eff)?"
-    output:
-        profile = "{bench_dir}/output_sylph/sylph/{sample}.profile{eff}",
-        done=touch("{bench_dir}/output_sylph/sylph/{sample}.profile{eff}.done")
     shell:
         "pixi run -e singlem " \
         "python3 bin/sylph_to_condensed.py --sylph-genome {input.report} " \
@@ -739,21 +776,32 @@ rule sylph_report_to_condensed:
         "--bac-tax {input.gtdb_bac_tax} " \
         "--arc-tax {input.gtdb_ar_tax} > {output.profile}"
 
+use rule sylph_report_to_condensed as sylph_r226_report_to_condensed with:
+    input:
+        report = "{bench_dir}/output_<tool>/<tool>/{sample}.tsv{eff}",
+        gtdb_bac_tax = "bac120_taxonomy_r226.tsv",
+        gtdb_ar_tax = "ar53_taxonomy_r226.tsv",
+    pathvars:
+        tool = 'sylph_r226'
+
 rule sylph_profile_eff:
     input:
-        sp = "{bench_dir}/output_sylph/sylph/{sample}.paired.sylsp",
-        db = sylph_package
+        sp = "{bench_dir}/output_<tool>/<tool>/{sample}.paired.sylsp",
     output:
-        report="{bench_dir}/output_sylph/sylph/{sample}.tsv.eff",
-        done=touch("{bench_dir}/output_sylph/sylph/{sample}.tsv.eff.done")
+        report="{bench_dir}/output_<tool>/<tool>/{sample}.tsv.eff",
+        done=touch("{bench_dir}/output_<tool>/<tool>/{sample}.tsv.eff.done")
+    pathvars:
+        tool = 'sylph'
+    params:
+        db = sylph_package
     threads: 8
     resources:
         mem_mb=32000
     log:
-        "{bench_dir}/output_sylph/logs/sylph/{sample}.eff.log"
+        "{bench_dir}/output_<tool>/logs/<tool>/{sample}.eff.log"
     shell:
         "pixi run -e sylph " \
-        "sylph profile {input.db} {input.sp} -t {threads} " \
+        "sylph profile {params.db} {input.sp} -t {threads} " \
         "-o {output.report} 2> {log}"
 
 rule sylph_tax:
@@ -803,6 +851,61 @@ rule metax_cami3_report_to_condensed:
     output:
         profile = "{bench_dir}/output_metax_cami3/metax_cami3/{sample}.profile",
         done=touch("{bench_dir}/output_metax_cami3/metax_cami3/{sample}.profile.done")
+    shell:
+        "echo -e 'coverage\ttaxonomy\tsample' > {output.profile} && "
+        "cut -f2,5 {input.report} | "
+        "pixi run -e taxonkit taxonkit reformat2 -I 1 -f 'd__{{domain|acellular root|superkingdom}};p__{{phylum}};c__{{class}};o__{{order}};f__{{family}};g__{{genus}};s__{{species}}' | "
+        "sed 's/$/\t{wildcards.sample}/' | "
+        "cut -f2- >> {output.profile}"
+
+###############################################################################################
+###############################################################################################
+###############################################################################################
+######### winnow-tax
+
+rule winnow_tax_profile:
+    input:
+        manifest = "winnow-tax_manifest{suff}.tsv",
+        reads = "{bench_dir}/local_reads",
+        weebill_db = weebill_db,
+        kraken_db = winnow_tax_kraken_db,
+        ktaxonomy_file = winnow_tax_ktaxonomy,
+        acc2taxid = winnow_tax_acc2taxid,
+        gtdb_bac_tax = "bac120_taxonomy_r226.tsv",
+        gtdb_ar_tax = "ar53_taxonomy_r226.tsv",
+        gtdb_reps_tar = gtdb_reps_r226_tar
+    output:
+        out=directory("{bench_dir}/output_<tool>/<tool>/summary{suff}"),
+        done=touch("{bench_dir}/output_<tool>/<tool>/profile.done")
+    pathvars:
+        tool = 'winnow-tax'
+    threads: 16
+    resources:
+        mem_mb=128000
+    log:
+        "{bench_dir}/output_<tool>/logs/<tool>/summary{suff}.log"
+    shell:
+        "export SINGULARITY_TMPDIR=$TEMPDIR "
+        "singularity run "
+        "--bind {input.reads}:/reads "
+        "--bind {output.out}:/out "
+        "--env THREADS={threads} "
+        "--env SYLPH_DB={input.weebill_db} "
+        "--env KRAKEN_DB={input.kraken_db} "
+        "--env KTAXONOMY={input.ktaxonomy_file} "
+        "--env GTDB_REPS_ACC2TAXID={input.acc2taxid} "
+        "--env GTDB_TAX_BAC={input.gtdb_bac_tax} "
+        "--env GTDB_TAX_AR={input.gtdb_ar_tax} "
+        "--env GTDB_REPS_TARBALL={input.gtdb_reps_tar} "
+        "{input.sif}  /reads/{input.manifest}  /out"
+
+rule winnow_tax_report_to_condensed:
+    input:
+        report = "{bench_dir}/output_<tool>/<tool>/{sample}.profile.txt",
+        dump_dir = metax_cami3_taxdmp
+    output:
+        profile = "{bench_dir}/output_<tool>/<tool>/{sample}.profile",
+        done=touch("{bench_dir}/output_<tool>/<tool>/{sample}.profile.done")
     shell:
         "echo -e 'coverage\ttaxonomy\tsample' > {output.profile} && "
         "cut -f2,5 {input.report} | "

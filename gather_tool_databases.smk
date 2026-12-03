@@ -1310,7 +1310,7 @@ rule write_clinical_stool_manifest:
     run:
         with open(output[0], 'w') as f:
             for samp in clinical_stool_samples:
-                f.write(f'{samp}\t/reads/{samp}_1.fastq.gz\t/reads/{samp}_2.fastq.gz\n')
+                f.write(f'{samp}\tpaired\t/reads/{samp}.1.fq.gz\t/reads/{samp}.2.fq.gz\n')
 
 # rule annotate_clinical_stool_samples:
 # output:

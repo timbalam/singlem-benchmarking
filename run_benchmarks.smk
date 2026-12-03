@@ -1,4 +1,4 @@
-from os.path import join, dirname, abspath
+from os.path import join, dirname, abspath, basename
 import polars as pl
 import sys
 import os
@@ -20,7 +20,6 @@ singlem_regime3_metapackage_local = singlem_metapackage
 regime3_weebill_mem_mb = 16000
 singlem_ncbi_metapackage_local = join(dirname(workflow.snakefile), "tool_reference_data", "ncbi_names.GTDB_r232.metapackage_20261106.smpkg")
 singlem_regime3_metapackage_r226_local = join(dirname(workflow.snakefile), "tool_reference_data", "S5.4.0.GTDB_r226.metapackage_20250331.smpkg")
-
 
 sylph_db_r232 = join(dirname(workflow.snakefile), 'weebill_r232.100.syldb')
 sylph_package_r226 = join(dirname(workflow.snakefile), "tool_reference_data/weebill_r226.100.syldb")
@@ -443,9 +442,7 @@ def local_reads(wildcards):
     }
 
 def extend_local_reads(**args):
-    def f(wildcards):
-        inp = local_reads(wildcards)
-        return inp | args
+    return lambda wildcards: local_reads(wildcards) | args
 
 rule singlem_regime3_pipe_to_archive:
     input: unpack(extend_local_reads(db = singlem_regime3_metapackage_local))
@@ -548,7 +545,7 @@ rule singlem_regime3_condense_joint:
     resources:
         runtime=60,  # condense is quick
     log:
-        "{bench_dir}/output_singlem-regime3/logs/singlem-regime3/{sample}.condense.log",
+        "{bench_dir}/output_<tool>/logs/<tool>/{sample}.condense.log",
     shell:
         'unset PYTHONPATH && eval "$(pixi shell-hook -e singlem-regime3)" && '
         "singlem condense --input-archive-otu-table {input.archive} --metapackage {input.db} "
@@ -753,7 +750,7 @@ rule sylph_profile:
 use rule sylph_profile as sylph_r226_profile with:
     input:
         sp = "{bench_dir}/output_<tool>/<tool>/{sample}.paired.sylsp",
-        db = sylph_r226_package
+        db = sylph_package_r226
     pathvars:
         tool = "sylph_r226"
 
@@ -865,39 +862,49 @@ rule metax_cami3_report_to_condensed:
 
 rule winnow_tax_profile:
     input:
-        manifest = "winnow-tax_manifest{suff}.tsv",
-        reads = "{bench_dir}/local_reads",
-        weebill_db = weebill_db,
-        kraken_db = winnow_tax_kraken_db,
-        ktaxonomy_file = winnow_tax_ktaxonomy,
-        acc2taxid = winnow_tax_acc2taxid,
-        gtdb_bac_tax = "bac120_taxonomy_r226.tsv",
-        gtdb_ar_tax = "ar53_taxonomy_r226.tsv",
-        gtdb_reps_tar = gtdb_reps_r226_tar
+        manifest = "{bench_dir}/local_reads/winnow-tax_manifest{suff}.tsv",
+        reads = ["{bench_dir}/local_reads/" + f"{sample}.{dir}.fq.gz"
+                 for sample in clinical_stool_samples
+                 for dir in [1, 2]],
+        sylph_db = "tool_reference_data/weebill_r226.100.syldb",
+        kraken_db = "tool_reference_data/kraken_gtdb_r226_db",
+        ktaxonomy_file = "tool_reference_data/ktaxonomy.tsv",
+        acc2taxid = "tool_reference_data/acc2taxid.tsv",
+        gtdb_bac_tax = "bac120_taxonomy_r226.tsv.gz",
+        gtdb_ar_tax = "ar53_taxonomy_r226.tsv.gz",
+        gtdb_reps_tar = "tool_reference_data/gtdb_genomes_reps_r226.tar.gz",
+        sif = winnow_tax_image
     output:
         out=directory("{bench_dir}/output_<tool>/<tool>/summary{suff}"),
-        done=touch("{bench_dir}/output_<tool>/<tool>/profile.done")
+        done=touch("{bench_dir}/output_<tool>/<tool>/summary{suff}.done")
+    params:
+        manifest_basename = lambda wildcards, input: basename(input.manifest)
     pathvars:
         tool = 'winnow-tax'
     threads: 16
     resources:
         mem_mb=128000
     log:
-        "{bench_dir}/output_<tool>/logs/<tool>/summary{suff}.log"
+        cmd="{bench_dir}/output_<tool>/logs/<tool>/summary{suff}.log",
+        all_out="{bench_dir}/output_<tool>/logs/<tool>/all_logs{suff}.log"
     shell:
-        "export SINGULARITY_TMPDIR=$TEMPDIR "
+        "mkdir -p {output.out} && "
+        #"echo TEMPDIR=$TEMPDIR && "
+        "export APPTAINER_TMPDIR=$TEMPDIR && "
         "singularity run "
-        "--bind {input.reads}:/reads "
+        "--bind {wildcards.bench_dir}/local_reads:/reads "
         "--bind {output.out}:/out "
+        "--bind .:/pwd "
         "--env THREADS={threads} "
-        "--env SYLPH_DB={input.weebill_db} "
-        "--env KRAKEN_DB={input.kraken_db} "
-        "--env KTAXONOMY={input.ktaxonomy_file} "
-        "--env GTDB_REPS_ACC2TAXID={input.acc2taxid} "
-        "--env GTDB_TAX_BAC={input.gtdb_bac_tax} "
-        "--env GTDB_TAX_AR={input.gtdb_ar_tax} "
-        "--env GTDB_REPS_TARBALL={input.gtdb_reps_tar} "
-        "{input.sif}  /reads/{input.manifest}  /out"
+        "--env SYLPH_DB=/pwd/{input.sylph_db} "
+        "--env KRAKEN_DB=/pwd/{input.kraken_db} "
+        "--env KTAXONOMY=/pwd/{input.ktaxonomy_file} "
+        "--env GTDB_REPS_ACC2TAXID=/pwd/{input.acc2taxid} "
+        "--env GTDB_TAX_BAC=/pwd/{input.gtdb_bac_tax} "
+        "--env GTDB_TAX_AR=/pwd{input.gtdb_ar_tax} "
+        "--env GTDB_REPS_TARBALL=/pwd/{input.gtdb_reps_tar} "
+        "{input.sif}  /reads/{params.manifest_basename} /out &> {log.cmd} || "
+        "{{ er=$?; cat /out/logs/* > {log.all_out}; exit $er; }}"
 
 rule winnow_tax_report_to_condensed:
     input:
@@ -906,6 +913,8 @@ rule winnow_tax_report_to_condensed:
     output:
         profile = "{bench_dir}/output_<tool>/<tool>/{sample}.profile",
         done=touch("{bench_dir}/output_<tool>/<tool>/{sample}.profile.done")
+    pathvars:
+        tool = 'winnow-tax'
     shell:
         "echo -e 'coverage\ttaxonomy\tsample' > {output.profile} && "
         "cut -f2,5 {input.report} | "

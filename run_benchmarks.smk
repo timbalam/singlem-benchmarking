@@ -340,13 +340,11 @@ rule bench19_test:
                          'SRR17230299']
                )
 
-               
-
 # ## bench20 metax gut ncbi
 rule bench20:
     input:
         expand("20_metax_gut_ncbi/output_{tool}/opal/{sample}.opal_report",
-               tool = ["metax-ncbi", "singlem-ncbi"][1:],
+               tool = ["metax_cami3", "singlem-ncbi"][1:],
                sample = metax_gut_samples[:1])
 
 # utils
@@ -818,20 +816,19 @@ rule sylph_tax:
 
 rule metax_cami3_profile:
     input:
-        r1 = "{bench_dir}/local_reads/{sample}.1.fq.gz",
-        r2 = "{bench_dir}/local_reads/{sample}.2.fq.gz",
-        db = metax_cami3_package,
-        dump_dir = metax_cami3_taxdmp
+        unpack(extend_local_reads(db = metax_cami3_package, dump_dir = metax_cami3_taxdmp))
     output:
-        report="{bench_dir}/output_metax_cami3/metax_cami3/{sample}.profile.txt",
-        done=touch("{bench_dir}/output_metax_cami3/metax_cami3/{sample}.done")
+        report="{bench_dir}/output_<tool>/<tool>/{sample}.profile.txt",
+        done=touch("{bench_dir}/output_<tool>/<tool>/{sample}.done")
+    pathvars:
+        tool = "metax_cami3"
     threads: 8
     resources:
         mem_mb=128000
     log:
-        "{bench_dir}/output_metax_cami3/logs/metax_cami3/{sample}.profile.log"
+        "{bench_dir}/output_<tool>/logs/<tool>/{sample}.profile.log"
     params:
-        prefix = lambda wildcards: f"{wildcards.bench_dir}/output_metax_cami3/metax_cami3/{wildcards.sample}"
+        prefix = lambda wildcards, input, output: splitext(splitext(output.report)[0])[0]
     shell:
         "pixi run -e metax "
         "metax profile --dmp-dir {input.dump_dir} "

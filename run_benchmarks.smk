@@ -1,4 +1,4 @@
-from os.path import join, dirname, abspath, basename
+from os.path import join, dirname, abspath, basename, splitext
 import polars as pl
 import sys
 import os
@@ -349,30 +349,60 @@ rule bench20:
 
 # utils
 
-rule opal:
-    input:
-        biobox = "{bench_dir}/{tool_output}/biobox/{sample}.biobox"
-    params:
-        output_dir = "{bench_dir}/{tool_output}",
-        output_opal_dir = "{bench_dir}/{tool_output}/opal/{sample}.opal_output_directory",
-        truth = "{bench_dir}/truths/{sample}.condensed.biobox",
-    output:
-        report="{bench_dir}/{tool_output}/opal/{sample}.opal_report",
-        done=touch("{bench_dir}/{tool_output}/opal/{sample}.opal_report.done")
-    shell:
-        "pixi run -e opal " \
-        "opal.py -g {params.truth} -o {params.output_opal_dir} {input.biobox} || echo 'expected opal non-zero exit status'; mv {params.output_opal_dir}/results.tsv {output.report} && rm -rf {params.output_opal_dir}"
+bench_dirs = [
+    "5_small_1novel",
+    "7_shakya_synthetic",
+    "8_cami2_strain",
+    "9_related",
+    "10_related_and_novel",
+    "11_rankwise_novelty",
+    "18_metax_gut",
+    "19_clincal_stool"
+    ]
 
-rule truth_condensed_to_biobox:
-    input:
-        condensed = "{bench_dir}/truths/{sample}.condensed",
+for bench_dir, name, alias in ((n, f"utils_{n}", f"{n}_") for n in bench_dirs):
+    module:
+        name: name
+        snakefile: "modules/utils.smk"
+        pathvars:
+            bench_dir = bench_dir
+
+    use rule * from name as alias*
+
+module utils_20_metax_gut_ncbi:
+    snakefile: "modules/utils.smk"
+    pathvars:
+        bench_dir = "20_metax_gut_ncbi"
+
+use rule opal from utils_20_metax_gut_ncbi as opal_20_metax_gut_ncbi
+
+rule split_truths_20_metax_gut_ncbi:
+    input: "<bench_dir>/metax_benchmark_profiles/gut/Gold_standard.profile"
     output:
-        biobox = "{bench_dir}/truths/{sample}.condensed.biobox"
-    shell:
-        "pixi run -e singlem " \
-        "python3 " + workflow.source_path("bin/condensed_profile_to_biobox.py") + " " \
-        "--input-condensed-table {input.condensed} " \
-        "--output-biobox {output.biobox}"
+        directory("<bench_dir>/truths")
+    pathvars:
+        bench_dir = "20_metax_gut_ncbi"
+    localrule: True
+    run:
+        from os import makedirs
+        makedirs(output[0], exist_ok = True)
+        with open(input[0], "r") as f:
+            current_lines = []
+            current_sample = None
+            for line in f:
+                if line.startswith("@SampleID:"):
+                    if current_sample is not None:
+                        with open(f"{output[0]}/{current_sample}.condensed.biobox", "w") as out:
+                            for lout in current_lines:
+                                out.write(lout)
+                    
+                    current_sample = line.lstrip("@SampleID:").rstrip()
+                    current_lines = [line]
+                else:
+                    current_lines.append(line)
+            with open(f"{output[0]}/{current_sample}.condensed.biobox", "w") as out:
+                for lout in current_lines:
+                    out.write(lout)
 
 rule tool_condensed_to_biobox:
     input:
@@ -462,7 +492,7 @@ rule singlem_regime3_pipe_to_archive:
 use rule singlem_regime3_pipe_to_archive as singlem_ncbi_pipe_to_archive with:
     input: unpack(extend_local_reads(db = singlem_ncbi_metapackage_local))
     pathvars:
-        tool = 'singlem_ncbi'
+        tool = 'singlem-ncbi'
 
 use rule singlem_regime3_pipe_to_archive as singlem_regime3_r226_pipe_to_archive with:
     input: unpack(extend_local_reads(db = singlem_regime3_metapackage_r226_local))
@@ -491,7 +521,7 @@ rule singlem_regime3_weebill_profile:
 
 use rule singlem_regime3_weebill_profile as singlem_ncbi_weebill_profile with:
     pathvars:
-        tool = 'singlem_ncbi'
+        tool = 'singlem-ncbi'
 
 use rule singlem_regime3_weebill_profile as singlem_regime3_r226_weebill_profile with:
     input: unpack(extend_local_reads(db = weebill_db_r226))
@@ -520,7 +550,7 @@ use rule singlem_regime3_annotate_weebill as singlem_ncbi_annotate_weebill with:
         profile="{bench_dir}/output_<tool>/<tool>/{sample}.weebill.tsv",
         db = singlem_ncbi_metapackage_local
     pathvars:
-        tool = 'singlem_ncbi'
+        tool = 'singlem-ncbi'
 
 use rule singlem_regime3_annotate_weebill as singlem_regime3_r226_annotate_weebill with:
     input:
@@ -557,7 +587,7 @@ use rule singlem_regime3_condense_joint as singlem_ncbi_condense_joint with:
         weebill_profile = "{bench_dir}/output_<tool>/<tool>/{sample}.weebill.annotated.tsv",
         db = singlem_ncbi_metapackage_local
     pathvars:
-        tool = 'singlem_ncbi'
+        tool = 'singlem-ncbi'
 
 rule singlem_dev_run_renew:
     input:

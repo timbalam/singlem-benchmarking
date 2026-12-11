@@ -81,7 +81,7 @@ weebill_binary = 'weebill/target/release/weebill'
 # below.s
 ## metabuli download is not scripted because it is via sharepoint, which gives an indirect link.
 tools = ['singlem', 'metaphlan', 'motus', 'kraken', 'sourmash', 'kaiju', 'metaphlan42', 'metax',
-         'winnow-tax', 'singlem_r226']
+         'winnow-tax', 'singlem_r226', 'singlem-ncbi']
 
 sylph_db_r232 = join(output_directory, 'weebill_r232.100.syldb')
 weebill_db_r232 = join(output_directory, 'weebill_r232.100.syl2db')
@@ -91,6 +91,9 @@ weebill_db_r226 = join(output_directory, 'weebill_r226.100.syl2db')
 
 singlem_metapackage_r226 = join(output_directory, 'S5.4.0.GTDB_r226.metapackage_20250331.smpkg')
 singlem_metapackage_r226_tgz = singlem_metapackage_r226 + '.zb.tar.gz'
+
+singlem_metapackage_ncbi = join(output_directory, "ncbi_names.GTDB_r232.metapackage_20261106.smpkg")
+singlem_metapackage_ncbi_tgz = singlem_metapackage_ncbi + '.zb.tar.gz'
 
 all_tools_input = [join(output_directory, f'{tool}.done') for tool in tools]
 
@@ -163,6 +166,11 @@ metax_gut_virus_genomes_list = _make_absolute("18_metax_gut", metax_gut_conf["ge
 metax_gut_genomes = read_genomes_list(metax_gut_genomes_list).to_dict(as_series = False)["path"] + read_genomes_list(metax_gut_virus_genomes_list).to_dict(as_series = False)["path"]
 metax_gut_gtdbtk_data = _make_absolute("18_metax_gut", metax_gut_conf["classify"]["data"])
 
+metax_gut_ncbi_reads = [
+    f"sample_{sample_number}.{dir}.fq.gz"
+    for sample_number in range(10)
+    for dir in [1, 2]
+]
 
 def parse_clinical_stool_samples(report_file):
     return pl.read_csv(report_file, separator = "\t", columns = "run").to_series(0)
@@ -198,7 +206,9 @@ all_benchmarks_datasets = [
     metax_gut_genomes_list,
     metax_gut_virus_genomes_list,
     metax_gut_genomes,
-    metax_gut_gtdbtk_data
+    metax_gut_gtdbtk_data,
+    "20_metax_gut_ncbi/truths",
+    metax_gut_ncbi_reads
 ]
 
 rule all:
@@ -460,6 +470,16 @@ use rule singlem_extract as singlem_r226_extract with:
     output:
         done=touch(join(output_directory, 'singlem<version>.done')),
         singlem_metapackage=directory(singlem_metapackage_r226)
+
+use rule singlem_extract as singlem_ncbi_extract with:
+    pathvars:
+        version = "-ncbi"
+    input:
+        #done=join(output_directory, 'singlem<version>-download.done'),
+        singlem_metapackage_tgz=singlem_metapackage_ncbi_tgz,
+    output:
+        done=touch(join(output_directory, 'singlem<version>.done')),
+        singlem_metapackage=directory(singlem_metapackage_ncbi)
 
 rule weebill_db_convert:
     input:
@@ -1092,7 +1112,6 @@ rule generate_cami_genomes_list:
 #         "--out_dir {output.output_dir} " \
 #         "&> {log}"
 
-
 rule download_gtdbtk_r207_data:
     output:
         join(output_directory, 'gtdbtk_r207_v2_data.tar.gz')
@@ -1181,40 +1200,87 @@ rule taxonomake_metax_gut:
         "--directory 18_metax_gut/taxonomake &> {log}"
 
 # ## Metax gut metagenome benchmark (original NCBI profiles)
+rule download_metax_gut_ncbi:
+    input:
+        "20_metax_gut_ncbi/truths",
+        [f"20_metax_gut_ncbi/split_reads/{sample}" for sample in metax_gut_ncbi_reads]
+
 rule download_metax_profiles:
     output:
         done = touch("20_metax_gut_ncbi/metax_profiles-download.done"),
         zip = "20_metax_gut_ncbi/metax_benchmark_profiles.zip"
     log:
-        "20_metax_gut/metax_profiles-download.log"
+        "20_metax_gut_ncbi/metax_profiles-download.log"
     shell:
         "wget 'https://zenodo.org/records/20128301/files/metax_benchmark_profiles.zip?download=1' "
         "-O {output.zip} &> {log}"
 
 rule extract_metax_profiles:
     input:
-        zip = "20_metax_gut/metax_benchmark_profiles.zip"
+        zip = "20_metax_gut_ncbi/metax_benchmark_profiles.zip"
     output:
-        done = touch("20_metax_gut/metax_profiles-extract.done"),
-        dir = directory("20_metax_gut/metax_benchmark_profiles")
+        done = touch("20_metax_gut_ncbi/metax_profiles-extract.done"),
+        dir = directory("20_metax_gut_ncbi/metax_benchmark_profiles")
     log:
-        "20_metax_gut/metax_profiles-extract.log"
+        "20_metax_gut_ncbi/metax_profiles-extract.log"
     shell:
-        "unzip {input.zip} -d 18_metax_gut &> {log}"
+        "unzip {input.zip} -d 20_metax_gut_ncbi &> {log}"
 
-rule metax_profiles_to_coverages:
-    input:
-        dir = "20_metax_gut/metax_benchmark_profiles"
+rule split_metax_profiles:
+    input: "<bench_dir>/metax_benchmark_profiles/gut/Gold_standard.profile"
     output:
-        directory("20_metax_gut/coverages")
-    log:
-        "20_metax_gut/metax_profiles_to_coverages.log"
+        directory("<bench_dir>/truths")
+    pathvars:
+        bench_dir = "20_metax_gut_ncbi"
+    localrule: True
+    run:
+        from os import makedirs
+        makedirs(output[0], exist_ok = True)
+        with open(input[0], "r") as f:
+            current_lines = []
+            current_sample = None
+            for line in f:
+                if line.startswith("@SampleID:"):
+                    if current_sample is not None:
+                        with open(f"{output[0]}/{current_sample}.condensed.biobox", "w") as out:
+                            for lout in current_lines:
+                                out.write(lout)
+                    
+                    current_sample = line.lstrip("@SampleID:").rstrip()
+                    current_lines = [line]
+                else:
+                    current_lines.append(line)
+            with open(f"{output[0]}/{current_sample}.condensed.biobox", "w") as out:
+                for lout in current_lines:
+                    out.write(lout)
+
+rule copy_metax_gut_ncbi_reads:
+    input:
+        r1="18_metax_gut/split_reads/{sample}.1.fq.gz",
+        r2="18_metax_gut/split_reads/{sample}.2.fq.gz"
+    output:
+        r1="<bench_dir>/split_reads/{sample}.1.fq.gz",
+        r2="<bench_dir>/split_reads/{sample}.2.fq.gz"
+    pathvars:
+        bench_dir = "20_metax_gut_ncbi"
     shell:
-        "mkdir -p {output} && "
-        "pixi run -e cami-opal-lib "
-        "python3 bin/biobox_to_coverages.py "
-        "--profile {input.dir}/gut/Gold_standard.profile "
-        "--outdir {output} &> {log}"
+        "cp {input.r1} {output.r1} && "
+        "cp {input.r2} {output.r2}"
+
+
+# rule metax_profiles_to_coverages:
+#     input:
+#         dir = "20_metax_gut_ncbi/metax_benchmark_profiles"
+#     output:
+#         directory("20_metax_gut_ncbi/coverages")
+#     log:
+#         "20_metax_gut_ncbi/metax_profiles_to_coverages.log"
+#     shell:
+#         "mkdir -p {output} && "
+#         "pixi run -e cami-opal-lib "
+#         "python3 bin/biobox_to_coverages.py "
+#         "--profile {input.dir}/gut/Gold_standard.profile "
+#         "--outdir {output} &> {log}"
 
 # # don't try ncbi -> gtdb conversion
 # rule metax_coverages_to_taxids:

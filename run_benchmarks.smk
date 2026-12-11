@@ -18,7 +18,7 @@ regime3_weebill_scripts = join(
 
 singlem_regime3_metapackage_local = singlem_metapackage
 regime3_weebill_mem_mb = 16000
-singlem_ncbi_metapackage_local = join(dirname(workflow.snakefile), "tool_reference_data", "ncbi_names.GTDB_r232.metapackage_20261106.smpkg")
+singlem_metapackage_ncbi_local = join(dirname(workflow.snakefile), "tool_reference_data", "ncbi_names.GTDB_r232.metapackage_20261106.smpkg")
 singlem_regime3_metapackage_r226_local = join(dirname(workflow.snakefile), "tool_reference_data", "S5.4.0.GTDB_r226.metapackage_20250331.smpkg")
 
 sylph_db_r232 = join(dirname(workflow.snakefile), 'weebill_r232.100.syldb')
@@ -376,34 +376,6 @@ module utils_20_metax_gut_ncbi:
 
 use rule opal from utils_20_metax_gut_ncbi as opal_20_metax_gut_ncbi
 
-rule split_truths_20_metax_gut_ncbi:
-    input: "<bench_dir>/metax_benchmark_profiles/gut/Gold_standard.profile"
-    output:
-        directory("<bench_dir>/truths")
-    pathvars:
-        bench_dir = "20_metax_gut_ncbi"
-    localrule: True
-    run:
-        from os import makedirs
-        makedirs(output[0], exist_ok = True)
-        with open(input[0], "r") as f:
-            current_lines = []
-            current_sample = None
-            for line in f:
-                if line.startswith("@SampleID:"):
-                    if current_sample is not None:
-                        with open(f"{output[0]}/{current_sample}.condensed.biobox", "w") as out:
-                            for lout in current_lines:
-                                out.write(lout)
-                    
-                    current_sample = line.lstrip("@SampleID:").rstrip()
-                    current_lines = [line]
-                else:
-                    current_lines.append(line)
-            with open(f"{output[0]}/{current_sample}.condensed.biobox", "w") as out:
-                for lout in current_lines:
-                    out.write(lout)
-
 rule tool_condensed_to_biobox:
     input:
         profile = "{bench_dir}/output_{tool}/{tool}/{sample}.profile",
@@ -455,15 +427,13 @@ rule singlem_run_condense:
         "--output-after-em-otu-table {output.after_em} " \
         "-p {output.profile} --metapackage {input.db} &> {log}"
 
-READS_PATH = {}
-READS_SEP = {
-    '18_metax_gut': '_',
-    '20_metax_gut_ncbi': '_'
+READS_PATH = {
+    "18_metax_gut": "split_reads",
+    "20_metax_gut_ncbi": "split_reads"
 }
 def local_reads(wildcards):
     reads_path = READS_PATH.get(wildcards.bench_dir, 'local_reads')
-    reads_sep = READS_SEP.get(wildcards.bench_dir, '.')
-    reads_pref = f"{wildcards.bench_dir}/{reads_path}/{wildcards.sample}{reads_sep}"
+    reads_pref = f"{wildcards.bench_dir}/{reads_path}/{wildcards.sample}."
     return {
         'r1': f"{reads_pref}1.fq.gz",
         'r2': f"{reads_pref}2.fq.gz"
@@ -490,7 +460,7 @@ rule singlem_regime3_pipe_to_archive:
         "--no-weebill --archive-otu-table {output.archive} --metapackage {input.db} &> {log}"
 
 use rule singlem_regime3_pipe_to_archive as singlem_ncbi_pipe_to_archive with:
-    input: unpack(extend_local_reads(db = singlem_ncbi_metapackage_local))
+    input: unpack(extend_local_reads(db = singlem_metapackage_ncbi_local))
     pathvars:
         tool = 'singlem-ncbi'
 
@@ -548,7 +518,7 @@ rule singlem_regime3_annotate_weebill:
 use rule singlem_regime3_annotate_weebill as singlem_ncbi_annotate_weebill with:
     input:
         profile="{bench_dir}/output_<tool>/<tool>/{sample}.weebill.tsv",
-        db = singlem_ncbi_metapackage_local
+        db = singlem_metapackage_ncbi_local
     pathvars:
         tool = 'singlem-ncbi'
 
@@ -585,7 +555,7 @@ use rule singlem_regime3_condense_joint as singlem_ncbi_condense_joint with:
     input:
         archive = "{bench_dir}/output_<tool>/<tool>/{sample}.archive.json",
         weebill_profile = "{bench_dir}/output_<tool>/<tool>/{sample}.weebill.annotated.tsv",
-        db = singlem_ncbi_metapackage_local
+        db = singlem_metapackage_ncbi_local
     pathvars:
         tool = 'singlem-ncbi'
 

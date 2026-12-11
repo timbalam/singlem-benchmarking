@@ -1,16 +1,16 @@
 rule opal:
     input:
-        biobox = "<bench_dir>/{tool_output}/biobox/{sample}.biobox"
+        biobox = "<bench_dir>/{tool_output}/biobox/{sample}.biobox",
+        truth = "<bench_dir>/truths/{sample}.condensed.biobox"
     params:
         output_dir = "<bench_dir>/{tool_output}",
         output_opal_dir = "<bench_dir>/{tool_output}/opal/{sample}.opal_output_directory",
-        truth = "<bench_dir>/truths/{sample}.condensed.biobox",
     output:
         report="<bench_dir>/{tool_output}/opal/{sample}.opal_report",
         done=touch("<bench_dir>/{tool_output}/opal/{sample}.opal_report.done")
     shell:
         "pixi run -e opal " \
-        "opal.py -g {params.truth} -o {params.output_opal_dir} {input.biobox} || echo 'expected opal non-zero exit status'; mv {params.output_opal_dir}/results.tsv {output.report} && rm -rf {params.output_opal_dir}"
+        "opal.py -g {input.truth} -o {params.output_opal_dir} {input.biobox} || echo 'expected opal non-zero exit status'; mv {params.output_opal_dir}/results.tsv {output.report} && rm -rf {params.output_opal_dir}"
 
 rule truth_condensed_to_biobox:
     input:

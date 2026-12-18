@@ -344,8 +344,8 @@ rule bench19_test:
 rule bench20:
     input:
         expand("20_metax_gut_ncbi/output_{tool}/opal/{sample}.opal_report",
-               tool = ["metax_cami3", "singlem-ncbi"][1:],
-               sample = metax_gut_samples[:1])
+               tool = ["metax_cami3", "singlem-ncbi"],
+               sample = metax_gut_samples)
 
 # utils
 
@@ -382,6 +382,7 @@ rule tool_condensed_to_biobox:
         truth = "{bench_dir}/truths/{sample}.condensed.biobox",
     output:
         biobox = "{bench_dir}/output_{tool}/biobox/{sample}.biobox"
+    localrule: True
     shell:
         "pixi run -e singlem " \
         "python3 bin/condensed_profile_to_biobox.py --input-condensed-table {input.profile} " \

@@ -1,10 +1,12 @@
+from os.path import dirname
+
 rule opal:
     input:
         biobox = "<bench_dir>/{tool_output}/biobox/{sample}.biobox",
         truth = "<bench_dir>/truths/{sample}.condensed.biobox"
     params:
-        output_dir = "<bench_dir>/{tool_output}",
-        output_opal_dir = "<bench_dir>/{tool_output}/opal/{sample}.opal_output_directory",
+        output_dir = lambda wildcards, input, output: dirname(dirname(output.report)),
+        output_opal_dir = lambda wildcards, input, output: join(dirname(output.report), f"{wildcards.sample}.opal_output_directory"),
     output:
         report="<bench_dir>/{tool_output}/opal/{sample}.opal_report",
         done=touch("<bench_dir>/{tool_output}/opal/{sample}.opal_report.done")

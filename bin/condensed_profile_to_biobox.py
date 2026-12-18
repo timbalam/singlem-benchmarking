@@ -51,6 +51,7 @@ def write_biobox(input_condensed_table_path, output_biobox_path, template_biobox
     levels = ['kingdom','phylum','class','order','family','genus','species']
     total_coverages = [0.0]*len(levels)
 
+    os.makedirs(os.path.dirname(output_biobox_path), exist_ok = True)
     with open(output_biobox_path,'w') as out:
         for s in [
             "# Taxonomic Profiling Output",
@@ -70,8 +71,8 @@ def write_biobox(input_condensed_table_path, output_biobox_path, template_biobox
                     with open(template_biobox_path) as template:
                         for line in template:
                             if not line.startswith('@') and not line.startswith('#'):
-                                splits = line.strip().split('\t')
-                                if len(splits) != 5:
+                                splits = line.split('\t')
+                                if len(splits) < 5:
                                     raise Exception("Unexpected biobox line in template: {}".format(line))
                                 taxpathsn = splits[3]
                                 tax_numbers[taxpathsn] = len(tax_numbers)+1
